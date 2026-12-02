@@ -73,6 +73,14 @@ jobs:
           # 출력 형식이 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
           python3 scripts/rescale_radar.py assets/activity-light.svg assets/activity-dark.svg
 
+      - name: Remove language pie chart
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 액션에 원형 그래프만 끄는 설정이 없어 생성된 SVG에서 언어 원형 그래프 그룹을 지운다.
+          # 그룹 위치가 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
+          python3 scripts/remove_language_pie.py assets/activity-light.svg assets/activity-dark.svg
+
       - name: Commit and push only changed graph files
         shell: bash
         env:
