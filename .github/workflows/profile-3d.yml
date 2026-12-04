@@ -81,6 +81,15 @@ jobs:
           # 그룹 위치가 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
           python3 scripts/remove_language_pie.py assets/activity-light.svg assets/activity-dark.svg
 
+      - name: Draw city park
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 3D 격자를 도시로 꾸민다. 기여 있는 칸은 빌딩, 기여 없는 칸은 잔디·나무·덤불·꽃이 된다.
+          # 장식은 칸 좌표 해시로 정해 같은 데이터면 결과가 같으므로 변경이 없으면 커밋이 생략된다.
+          # 칸 구조가 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
+          python3 scripts/draw_city_park.py assets/activity-light.svg assets/activity-dark.svg
+
       - name: Commit and push only changed graph files
         shell: bash
         env:

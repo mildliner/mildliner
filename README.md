@@ -121,5 +121,5 @@ PBFT, data integrity, and security for maritime, industrial IoT, and EV charging
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mildliner/mildliner/main/assets/activity-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mildliner/mildliner/main/assets/activity-light.svg">
-  <img alt="GitHub contribution activity graph" src="https://raw.githubusercontent.com/mildliner/mildliner/main/assets/activity-light.svg" width="100%">
+  <img alt="GitHub contribution graph drawn as a city with a central park" src="https://raw.githubusercontent.com/mildliner/mildliner/main/assets/activity-light.svg" width="100%">
 </picture>
