@@ -65,29 +65,14 @@ jobs:
               (target_dir / filename).write_bytes(source.read_bytes())
           PY
 
-      - name: Rescale radar chart
-        shell: bash
-        run: |
-          set -euo pipefail
-          # 액션에 고정된 로그 눈금(1~10K)을 1·3·5·10·20+로 바꿔 작은 기여 수도 잘 보이게 한다.
-          # 출력 형식이 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
-          python3 scripts/rescale_radar.py assets/activity-light.svg assets/activity-dark.svg
-
-      - name: Remove language pie chart
-        shell: bash
-        run: |
-          set -euo pipefail
-          # 액션에 원형 그래프만 끄는 설정이 없어 생성된 SVG에서 언어 원형 그래프 그룹을 지운다.
-          # 그룹 위치가 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
-          python3 scripts/remove_language_pie.py assets/activity-light.svg assets/activity-dark.svg
-
       - name: Draw city park
         shell: bash
         run: |
           set -euo pipefail
-          # 3D 격자를 도시로 꾸민다. 기여 있는 칸은 빌딩, 기여 없는 칸은 잔디·나무·덤불·꽃이 된다.
+          # 3D 격자만 남기고 도시로 꾸민다. 기여 있는 칸은 빌딩, 기여 없는 칸은 잔디·나무·덤불·꽃이 된다.
+          # 배경 사각형, 레이더, 통계 글자, 원형 그래프는 지우고 배경을 투명하게 한 뒤 그림 둘레를 크롭한다.
           # 장식은 칸 좌표 해시로 정해 같은 데이터면 결과가 같으므로 변경이 없으면 커밋이 생략된다.
-          # 칸 구조가 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
+          # 구조가 예상과 다르면 스크립트가 실패해 잘못된 그래프를 커밋하지 않는다.
           python3 scripts/draw_city_park.py assets/activity-light.svg assets/activity-dark.svg
 
       - name: Commit and push only changed graph files

@@ -12,12 +12,18 @@ github-profile-3d-contrib 액션의 3D 기여 그래프는 하루를 칸 하나�
 
 장식은 칸 좌표 문자열을 hashlib로 해시해 정한다. 파이썬 내장 hash()는 실행마다 값이 달라서 쓰지 않는다.
 그래서 같은 기여 데이터면 30분마다 다시 만들어도 결과가 같고, 변경이 없으면 커밋이 생략된다.
-격자 밖 배경, 레이더 그래프, 글자는 건드리지 않는다.
+
+그림은 도시와 공원만 남긴다. 전체 배경 사각형, 레이더 그래프, 하단 통계 글자와 아이콘, 기간 글자,
+언어 원형 그래프(있으면)는 모두 지우고 배경을 투명하게 둔다. 그러면 GitHub 페이지 배경 위에
+도시가 떠 있는 모습이 되어 상자에 갇혀 보이지 않는다. 그림 둘레의 빈 공간은 경계 상자를 계산해
+viewBox, width, height를 다시 정하는 방식으로 잘라 낸다. 지울 요소는 구조를 확인한 뒤에만 지우며,
+예상과 다른 구조면 실패한다.
 
 사용법: python3 scripts/draw_city_park.py assets/activity-light.svg assets/activity-dark.svg
 """
 
 import hashlib
+import math
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -41,7 +47,7 @@ STEP_Y = 11.547
 VSCALE = 1.15
 
 # 빌딩 높이 배율. 막대가 너무 납작해 빌딩처럼 안 보이므로 모든 빌딩에 같은 배율을 곱한다.
-# 가장 높은 빌딩(약 49 → 약 107)도 위쪽 레이더 그래프(y 약 450 이상)와 겹치지 않는 값이다.
+# 가장 높은 빌딩(약 49 → 약 107)이 잘리지 않도록 크롭 경계 상자가 높이를 그대로 따른다.
 BUILDING_SCALE = 2.2
 
 # 창문 줄 간격(칸 좌표 단위)과 한 줄의 창문 수. 한 면의 너비 18을 3등분한다.
@@ -53,6 +59,25 @@ LIT_RATE = 0.16
 # 공원 중심부 타원. (주 중심, 요일 중심, 주 반지름, 요일 반지름)이고 격자 좌표계에 고정한다.
 # 안쪽은 나무와 꽃을 더 많이 심는다.
 PARK_CORE = (20.0, 3.0, 18.0, 4.5)
+
+# 크롭 여백(px). 빌딩 꼭대기, 안테나, 나무 끝, 격자 끝에서 이만큼 띄운다.
+CROP_PAD = 10
+# 칸 한 변이 화면에서 차지하는 너비(윗면 마름모의 너비)와 윗면 마름모 높이의 절반.
+CELL_WIDTH = 36
+CELL_HALF_HEIGHT = 10.39
+# 잔디 윗면은 같은 색 테두리(2.2px)를 두르므로 경계를 이만큼 더 넓힌다.
+PARK_STROKE_PAD = 1.5
+# 장식 도형이 바닥 기준점 위로 솟는 높이. build_defs의 도형 크기와 함께 고쳐야 한다.
+DECO_HEIGHT = {"ta": 20.5, "tb": 15, "tc": 22, "bu": 6.2, "tu": 5, "fl": 3.5}
+# 높은 빌딩 안테나가 윗면 중심에서 위로 솟는 높이(선 굵기 포함).
+ANTENNA_HEIGHT = 12
+
+# 레이더·통계·원형 그래프 그룹에 들어 있을 수 있는 요소. 이 밖의 요소가 보이면 형식이 바뀐 것이다.
+REMOVABLE_TAGS = {"g", "line", "text", "title", "polygon", "path", "circle", "ellipse", "rect"}
+# 전체를 덮는 배경 사각형(액션이 맨 앞에 그린다). 격자 그룹 바로 앞에 있어야 한다.
+BG_RECT_RE = re.compile(r'<rect x="0" y="0" width="\d+" height="\d+" class="fill-bg"></rect>$')
+# 루트 svg의 크기 속성. 크롭하면서 다시 쓴다.
+SVG_SIZE_RE = re.compile(r'^(<svg\b[^>]*?) width="\d+" height="\d+" viewBox="[\d. ]+"')
 
 # 칸 한 개 구조. 액션 출력 형식에 맞춘 패턴이라 액션을 업데이트하면 다시 확인해야 한다.
 TOP_RE = (
@@ -127,7 +152,7 @@ def rnd(x: str, y: str, salt: str) -> float:
 
 
 def detect_theme(svg: str) -> str:
-    """배경색(.fill-bg)의 밝기로 라이트·다크 테마를 판별한다."""
+    """CSS 규칙 .fill-bg의 색 밝기로 라이트·다크 테마를 판별한다. 배경 사각형은 지워도 규칙은 남는다."""
     found = BG_RE.search(svg)
     if not found:
         raise SystemExit("배경색(.fill-bg)을 찾지 못했습니다. 액션 출력 형식을 확인하세요.")
@@ -229,8 +254,8 @@ def pick_decoration(x: str, y: str, boost: float) -> str:
     return ""
 
 
-def render_park(x: str, y: str, week: int, day: int, p: dict) -> str:
-    """기여 0인 칸을 잔디 타일로 그리고 고정된 장식을 얹는다."""
+def render_park(x: str, y: str, week: int, day: int, p: dict) -> tuple[str, float, float]:
+    """기여 0인 칸을 잔디 타일로 그리고 고정된 장식을 얹는다. (그림, 위쪽 끝 y, 아래쪽 끝 y)를 돌려준다."""
     cx = 18 + (rnd(x, y, "dx") - 0.5) * 10
     cy = (rnd(x, y, "dy") - 0.5) * 4.5
 
@@ -243,13 +268,19 @@ def render_park(x: str, y: str, week: int, day: int, p: dict) -> str:
     # 공원 중심부는 나무와 꽃을 더 많이 심는다.
     boost = 1.5 if in_ellipse(week, day, PARK_CORE) else 1.0
     deco = pick_decoration(x, y, boost)
+    top_y = float(y) - CELL_HALF_HEIGHT - PARK_STROKE_PAD
     if deco:
         body += f'<use href="#{deco}" x="{num(cx)}" y="{num(cy)}"/>'
-    return f'<g transform="translate({x} {y})">{body}</g>'
+        top_y = min(top_y, float(y) + cy - DECO_HEIGHT[deco[:2]])
+    bottom_y = float(y) + CELL_HALF_HEIGHT + VSCALE * 2.6 + PARK_STROKE_PAD
+    return f'<g transform="translate({x} {y})">{body}</g>', top_y, bottom_y
 
 
-def render_building(x: str, y: str, level: int, height: float, p: dict) -> str:
-    """기여 있는 칸을 빌딩으로 그린다. 높이만 배율을 곱하고 바닥 위치는 그대로 둔다."""
+def render_building(x: str, y: str, level: int, height: float, p: dict) -> tuple[str, float, float]:
+    """기여 있는 칸을 빌딩으로 그린다. 높이만 배율을 곱하고 바닥 위치는 그대로 둔다.
+
+    (그림, 위쪽 끝 y, 아래쪽 끝 y)를 돌려준다.
+    """
     new_height = round(height * BUILDING_SCALE, 2)
     # 윗면 y는 바닥 y에서 옆면 높이만큼 위에 있다. 배율에 맞춰 윗면을 같이 올린다.
     ground = float(y) + VSCALE * height
@@ -280,10 +311,57 @@ def render_building(x: str, y: str, level: int, height: float, p: dict) -> str:
     # 옥상 상자. 윗면과 같은 변환 안에서 안쪽에 작은 사각형을 그린다.
     parts.append(f'<rect x="5" y="5" width="8" height="8" transform="{TOP_T}" class="rf"></rect>')
     # 높은 빌딩(기여 단계 3 이상)에는 안테나를 세운다.
+    top_y = new_y - CELL_HALF_HEIGHT
     if level >= 3:
         parts.append('<path d="M18 0V-11" class="an"></path>')
+        top_y = new_y - ANTENNA_HEIGHT
     parts.append("</g>")
-    return "".join(parts)
+    return "".join(parts), top_y, ground + CELL_HALF_HEIGHT
+
+
+def check_layout(svg: str, cells: list) -> tuple[str, str]:
+    """격자 밖에서 지울 요소가 예상한 것뿐인지 확인한다.
+
+    루트 자식은 style, 전체 배경 사각형, 격자 그룹, 그 뒤의 그룹들(레이더·통계·원형 그래프)이어야 한다.
+    칸 그룹은 서로 붙어 있어야 한다. 앞부분(배경 사각형을 뺀 `...<g>`)과 `</svg>` 뒤 문자열을 돌려준다.
+    """
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError as error:
+        raise SystemExit(f"SVG를 파싱하지 못했습니다: {error}")
+    children = list(root)
+    names = [child.tag.rsplit("}", 1)[-1] for child in children]
+    if len(children) < 3 or names[:3] != ["style", "rect", "g"]:
+        raise SystemExit("SVG 최상위 구조가 예상과 다릅니다. 액션 출력 형식을 확인하세요.")
+    background = children[1]
+    if background.get("class") != "fill-bg" or (background.get("x"), background.get("y")) != ("0", "0"):
+        raise SystemExit("전체 배경 사각형을 찾지 못했습니다. 액션 출력 형식을 확인하세요.")
+    grid = children[2]
+    if grid.attrib or len(grid) != len(cells) or any(cell.tag.rsplit("}", 1)[-1] != "g" for cell in grid):
+        raise SystemExit("격자 그룹 구조가 예상과 다릅니다. 액션 출력 형식을 확인하세요.")
+    for extra in children[3:]:
+        for element in extra.iter():
+            name = element.tag.rsplit("}", 1)[-1]
+            if name not in REMOVABLE_TAGS or (element.get("class") or "").startswith("cont-"):
+                raise SystemExit(f"지울 그룹에 예상 밖 요소({name})가 있습니다. 액션 출력 형식을 확인하세요.")
+    if names[3:] and set(names[3:]) != {"g"}:
+        raise SystemExit("격자 뒤에 그룹이 아닌 요소가 있습니다. 액션 출력 형식을 확인하세요.")
+
+    # 문자열 위치도 확인한다. 배경 사각형 바로 뒤에 격자 그룹 여는 태그가 있고 칸들이 붙어 있어야 한다.
+    before_grid = svg[: cells[0].start()]
+    if not before_grid.endswith("<g>"):
+        raise SystemExit("격자 그룹 시작 위치가 예상과 다릅니다. 액션 출력 형식을 확인하세요.")
+    background_match = BG_RECT_RE.search(before_grid[: -len("<g>")])
+    if not background_match:
+        raise SystemExit("배경 사각형 위치가 예상과 다릅니다. 액션 출력 형식을 확인하세요.")
+    for previous, following in zip(cells, cells[1:]):
+        if previous.end() != following.start():
+            raise SystemExit("칸 사이에 다른 내용이 있습니다. 액션 출력 형식을 확인하세요.")
+    if not svg[cells[-1].end():].startswith("</g>") or "</svg>" not in svg:
+        raise SystemExit("격자 그룹 끝 위치가 예상과 다릅니다. 액션 출력 형식을 확인하세요.")
+    head = before_grid[: background_match.start()] + "<g>"
+    tail = svg[svg.rindex("</svg>") + len("</svg>"):]
+    return head, tail
 
 
 def draw(svg: str) -> str:
@@ -337,19 +415,41 @@ def draw(svg: str) -> str:
     if any(not 0 <= day < DAYS_PER_WEEK for _, day in positions):
         raise SystemExit("요일 범위(0~6)를 벗어난 칸이 있습니다. 액션 출력 형식을 확인하세요.")
 
-    out = []
-    last_end = 0
+    # 격자 그룹 밖의 요소를 지우기 전에 구조를 확인한다.
+    head, tail = check_layout(svg, cells)
+
+    # 격자 칸을 새로 그리면서 그림 전체의 경계 상자를 모은다. 가로는 칸 너비, 세로는 칸 도형으로 정한다.
+    pieces = []
+    min_x = min_y = float("inf")
+    max_x = max_y = float("-inf")
     for cell, (week, day) in zip(cells, positions):
         x, y = cell.group(1), cell.group(2)
         top_level = int(cell.group(3))
-        out.append(svg[last_end:cell.start()])
         if top_level == 0:
-            out.append(render_park(x, y, week, day, palette))
+            piece, top_y, bottom_y = render_park(x, y, week, day, palette)
         else:
-            out.append(render_building(x, y, top_level, float(cell.group(4)), palette))
-        last_end = cell.end()
-    out.append(svg[last_end:])
-    result = "".join(out)
+            piece, top_y, bottom_y = render_building(x, y, top_level, float(cell.group(4)), palette)
+        pieces.append(piece)
+        min_x = min(min_x, float(x) - PARK_STROKE_PAD)
+        max_x = max(max_x, float(x) + CELL_WIDTH + PARK_STROKE_PAD)
+        min_y = min(min_y, top_y)
+        max_y = max(max_y, bottom_y)
+
+    # 배경 사각형, 레이더, 통계, 원형 그래프는 버리고 루트·style·격자 그룹만 이어 붙인다.
+    result = head + "".join(pieces) + "</g></svg>" + tail
+
+    # 경계 상자에 여백을 더해 정수로 맞춘다. 같은 입력이면 항상 같은 값이다.
+    view_x = math.floor(min_x - CROP_PAD)
+    view_y = math.floor(min_y - CROP_PAD)
+    view_w = math.ceil(max_x + CROP_PAD) - view_x
+    view_h = math.ceil(max_y + CROP_PAD) - view_y
+    result, replaced = SVG_SIZE_RE.subn(
+        lambda m: f'{m.group(1)} width="{view_w}" height="{view_h}" viewBox="{view_x} {view_y} {view_w} {view_h}"',
+        result,
+        count=1,
+    )
+    if replaced != 1:
+        raise SystemExit("루트 svg의 크기 속성을 찾지 못했습니다. 액션 출력 형식을 확인하세요.")
 
     # 원래 style 블록 끝에 공원·빌딩 CSS를 덧붙이고, 바로 뒤에 반복 도형 정의를 둔다.
     style_end = result.find("</style>")
@@ -371,12 +471,12 @@ def draw(svg: str) -> str:
 
 
 def verify(svg: str, cell_count: int) -> None:
-    """처리 결과를 다시 파싱해 칸 수가 그대로인지, 금지된 요소나 외부 참조가 없는지 확인한다."""
+    """처리 결과를 다시 파싱해 칸 수가 그대로인지, 글자·레이더 같은 남은 요소나 외부 참조가 없는지 확인한다."""
     try:
         root = ET.fromstring(svg)
     except ET.ParseError as error:
         raise SystemExit(f"처리한 SVG를 파싱하지 못했습니다: {error}")
-    forbidden = {"script", "foreignobject", "iframe", "object", "embed", "image"}
+    forbidden = {"script", "foreignobject", "iframe", "object", "embed", "image", "text", "polygon", "line"}
     cells = 0
     for element in root.iter():
         name = element.tag.rsplit("}", 1)[-1].lower()
@@ -388,6 +488,8 @@ def verify(svg: str, cell_count: int) -> None:
                 raise SystemExit(f"실행 속성입니다: {key}")
             if attr in {"href", "src"} and not value.startswith("#"):
                 raise SystemExit(f"외부 참조입니다: {key}={value}")
+        if name == "rect" and element.get("class") == "fill-bg":
+            raise SystemExit("전체 배경 사각형이 남아 있습니다.")
         if name == "rect" and (element.get("class") or "").startswith(("cont-top-", "pg")):
             cells += 1
     if cells != cell_count:

@@ -114,9 +114,7 @@ PBFT, data integrity, and security for maritime, industrial IoT, and EV charging
 
 ---
 
-## Contribution Activity
-
-<!-- 라이트와 다크 중 현재 테마에 맞는 기존 활동 그래프 SVG를 표시합니다. -->
+<!-- 현재 테마에 맞는 도시·공원 활동 그래프 SVG를 표시합니다. -->
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mildliner/mildliner/main/assets/activity-dark.svg">
